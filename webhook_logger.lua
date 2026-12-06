@@ -11,9 +11,11 @@ local Players            = game:GetService("Players")
 local HttpService        = game:GetService("HttpService")
 local CoreGui            = game:GetService("CoreGui")
 local MarketplaceService = game:GetService("MarketplaceService")
+local VirtualUser        = game:GetService("VirtualUser")
 
 local player  = Players.LocalPlayer
 local enabled = true
+local afkOn   = cfg.AntiAFK ~= false
 
 local httpRequest = (syn and syn.request) or (http and http.request) or http_request or request
 
@@ -88,11 +90,16 @@ gui.ResetOnSpawn = false
 pcall(function() gui.Parent = (gethui and gethui()) or CoreGui end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
-local FULL, MINI = UDim2.new(0, 210, 0, 134), UDim2.new(0, 210, 0, 28)
+local GREEN = Color3.fromRGB(80, 220, 120)
+local RED   = Color3.fromRGB(240, 80, 80)
+local BLUE  = Color3.fromRGB(88, 101, 242)
+local GRAY  = Color3.fromRGB(60, 60, 70)
+
+local FULL, MINI = UDim2.new(0, 210, 0, 180), UDim2.new(0, 210, 0, 28)
 
 local frame = Instance.new("Frame", gui)
 frame.Size = FULL
-frame.Position = UDim2.new(0, 20, 0.4, 0)
+frame.Position = UDim2.new(0, 20, 0.35, 0)
 frame.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -113,7 +120,7 @@ titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 local miniBtn = Instance.new("TextButton", frame)
 miniBtn.Size = UDim2.new(0, 28, 0, 22)
 miniBtn.Position = UDim2.new(1, -34, 0, 3)
-miniBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+miniBtn.BackgroundColor3 = GRAY
 miniBtn.Text = "–"
 miniBtn.TextColor3 = Color3.new(1, 1, 1)
 miniBtn.Font = Enum.Font.GothamBold
@@ -125,18 +132,22 @@ body.Size = UDim2.new(1, 0, 1, -28)
 body.Position = UDim2.new(0, 0, 0, 28)
 body.BackgroundTransparency = 1
 
-local status = Instance.new("TextLabel", body)
-status.Size = UDim2.new(1, -10, 0, 32)
-status.Position = UDim2.new(0, 5, 0, 0)
-status.BackgroundTransparency = 1
-status.TextColor3 = Color3.new(1, 1, 1)
-status.Font = Enum.Font.Gotham
-status.TextSize = 11
-status.TextWrapped = true
+local function header(text, y)
+	local l = Instance.new("TextLabel", body)
+	l.Size = UDim2.new(1, -16, 0, 14)
+	l.Position = UDim2.new(0, 8, 0, y)
+	l.BackgroundTransparency = 1
+	l.Text = text
+	l.TextColor3 = Color3.fromRGB(150, 150, 165)
+	l.Font = Enum.Font.GothamBold
+	l.TextSize = 10
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	return l
+end
 
 local function button(text, y, color)
 	local b = Instance.new("TextButton", body)
-	b.Size = UDim2.new(1, -20, 0, 28)
+	b.Size = UDim2.new(1, -20, 0, 26)
 	b.Position = UDim2.new(0, 10, 0, y)
 	b.BackgroundColor3 = color
 	b.Text = text
@@ -147,12 +158,30 @@ local function button(text, y, color)
 	return b
 end
 
-local toggle = button("Toggle Logger", 34, Color3.fromRGB(88, 101, 242))
-local test   = button("Test Webhook", 68, Color3.fromRGB(60, 60, 70))
+-- Bagian atas: WEBHOOK
+header("WEBHOOK", 2)
+local status = Instance.new("TextLabel", body)
+status.Size = UDim2.new(1, -16, 0, 26)
+status.Position = UDim2.new(0, 8, 0, 16)
+status.BackgroundTransparency = 1
+status.Font = Enum.Font.Gotham
+status.TextSize = 11
+status.TextWrapped = true
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.TextYAlignment = Enum.TextYAlignment.Top
+
+local toggle = button("Toggle Logger", 44, BLUE)
+local test   = button("Test Webhook", 74, GRAY)
+
+-- Bagian bawah: ANTI AFK
+header("ANTI AFK", 106)
+local afkBtn = button("", 122, GRAY)
 
 local function refreshUI()
-	status.Text = enabled and "Status: ON" or "Status: OFF"
-	status.TextColor3 = enabled and Color3.fromRGB(80, 220, 120) or Color3.fromRGB(240, 80, 80)
+	status.Text = enabled and "Logger: ON" or "Logger: OFF"
+	status.TextColor3 = enabled and GREEN or RED
+	afkBtn.Text = afkOn and "Anti AFK: ON" or "Anti AFK: OFF"
+	afkBtn.BackgroundColor3 = afkOn and Color3.fromRGB(40, 140, 80) or GRAY
 end
 refreshUI()
 
@@ -169,6 +198,11 @@ toggle.MouseButton1Click:Connect(function()
 	refreshUI()
 end)
 
+afkBtn.MouseButton1Click:Connect(function()
+	afkOn = not afkOn
+	refreshUI()
+end)
+
 local testing = false
 test.MouseButton1Click:Connect(function()
 	if testing then return end
@@ -176,9 +210,18 @@ test.MouseButton1Click:Connect(function()
 	status.TextColor3 = Color3.new(1, 1, 1)
 	status.Text = "Mengirim tes..."
 	local ok, msg = sendLog("🧪 Test Webhook", "Tes manual dari tombol UI.", true)
-	status.TextColor3 = ok and Color3.fromRGB(80, 220, 120) or Color3.fromRGB(240, 80, 80)
+	status.TextColor3 = ok and GREEN or RED
 	status.Text = ok and "✅ Webhook jalan" or ("❌ " .. msg)
 	task.delay(4, function() testing = false; refreshUI() end)
+end)
+
+--// Anti-AFK (dikontrol tombol)
+player.Idled:Connect(function()
+	if not afkOn then return end
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end)
 end)
 
 --// Reward detector (generik, best-effort)
