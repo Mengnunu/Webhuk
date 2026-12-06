@@ -1,10 +1,11 @@
 --// Webhook Logger (main) - tidak berisi webhook, config dikirim oleh loader
 local cfg = (getgenv and getgenv().__WLCFG) or {}
-if getgenv then getgenv().__WLCFG = nil end -- hapus jejak config
+if getgenv then getgenv().__WLCFG = nil end
 
 local WEBHOOK = cfg.WebhookURL or ""
 local BOT     = cfg.BotName or "Script Logger"
 local COLOR   = cfg.EmbedColor or 0x5865F2
+local NAME    = cfg.Name or "Webhook Logger"
 
 local Players            = game:GetService("Players")
 local HttpService        = game:GetService("HttpService")
@@ -53,7 +54,7 @@ local function sendLog(title, desc, force)
 				{ name = "Game",         value = getGameName(), inline = false },
 				{ name = "Place ID",     value = "`" .. tostring(game.PlaceId) .. "`", inline = true },
 			},
-			footer = { text = "Delta Executor Logger" },
+			footer = { text = NAME },
 			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 		}},
 	}
@@ -87,30 +88,54 @@ gui.ResetOnSpawn = false
 pcall(function() gui.Parent = (gethui and gethui()) or CoreGui end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
+local FULL, MINI = UDim2.new(0, 210, 0, 134), UDim2.new(0, 210, 0, 28)
+
 local frame = Instance.new("Frame", gui)
-frame.Size = UDim2.new(0, 210, 0, 134)
+frame.Size = FULL
 frame.Position = UDim2.new(0, 20, 0.4, 0)
 frame.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
 frame.BorderSizePixel = 0
 frame.Active = true
 frame.Draggable = true
+frame.ClipsDescendants = true
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 
-local function label(text, y, h, size, font)
-	local l = Instance.new("TextLabel", frame)
-	l.Size = UDim2.new(1, -10, 0, h)
-	l.Position = UDim2.new(0, 5, 0, y)
-	l.BackgroundTransparency = 1
-	l.Text = text
-	l.TextColor3 = Color3.new(1, 1, 1)
-	l.Font = font or Enum.Font.Gotham
-	l.TextSize = size
-	l.TextWrapped = true
-	return l
-end
+local titleLbl = Instance.new("TextLabel", frame)
+titleLbl.Size = UDim2.new(1, -40, 0, 28)
+titleLbl.Position = UDim2.new(0, 8, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = NAME
+titleLbl.TextColor3 = Color3.new(1, 1, 1)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 14
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local miniBtn = Instance.new("TextButton", frame)
+miniBtn.Size = UDim2.new(0, 28, 0, 22)
+miniBtn.Position = UDim2.new(1, -34, 0, 3)
+miniBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+miniBtn.Text = "–"
+miniBtn.TextColor3 = Color3.new(1, 1, 1)
+miniBtn.Font = Enum.Font.GothamBold
+miniBtn.TextSize = 16
+Instance.new("UICorner", miniBtn).CornerRadius = UDim.new(0, 6)
+
+local body = Instance.new("Frame", frame)
+body.Size = UDim2.new(1, 0, 1, -28)
+body.Position = UDim2.new(0, 0, 0, 28)
+body.BackgroundTransparency = 1
+
+local status = Instance.new("TextLabel", body)
+status.Size = UDim2.new(1, -10, 0, 32)
+status.Position = UDim2.new(0, 5, 0, 0)
+status.BackgroundTransparency = 1
+status.TextColor3 = Color3.new(1, 1, 1)
+status.Font = Enum.Font.Gotham
+status.TextSize = 11
+status.TextWrapped = true
 
 local function button(text, y, color)
-	local b = Instance.new("TextButton", frame)
+	local b = Instance.new("TextButton", body)
 	b.Size = UDim2.new(1, -20, 0, 28)
 	b.Position = UDim2.new(0, 10, 0, y)
 	b.BackgroundColor3 = color
@@ -122,16 +147,22 @@ local function button(text, y, color)
 	return b
 end
 
-label("Webhook Logger", 0, 26, 14, Enum.Font.GothamBold)
-local status = label("", 26, 32, 11)
-local toggle = button("Toggle Logger", 62, Color3.fromRGB(88, 101, 242))
-local test   = button("Test Webhook", 96, Color3.fromRGB(60, 60, 70))
+local toggle = button("Toggle Logger", 34, Color3.fromRGB(88, 101, 242))
+local test   = button("Test Webhook", 68, Color3.fromRGB(60, 60, 70))
 
 local function refreshUI()
 	status.Text = enabled and "Status: ON" or "Status: OFF"
 	status.TextColor3 = enabled and Color3.fromRGB(80, 220, 120) or Color3.fromRGB(240, 80, 80)
 end
 refreshUI()
+
+local minimized = false
+miniBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	body.Visible = not minimized
+	frame.Size = minimized and MINI or FULL
+	miniBtn.Text = minimized and "+" or "–"
+end)
 
 toggle.MouseButton1Click:Connect(function()
 	enabled = not enabled
@@ -150,6 +181,74 @@ test.MouseButton1Click:Connect(function()
 	task.delay(4, function() testing = false; refreshUI() end)
 end)
 
+--// Reward detector (generik, best-effort)
+local TRIGGERS = { "victory", "reward", "stage clear", "cleared", "completed", "defeated" }
+local lastSig, lastSent = "", 0
+
+local function clean(s)
+	s = s:gsub("<[^>]+>", "")
+	s = s:gsub("^%s+", "")
+	s = s:gsub("%s+$", "")
+	return s
+end
+
+local function isShown(obj)
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	local cur = obj
+	while cur and cur ~= pg do
+		if cur:IsA("GuiObject") and not cur.Visible then return false end
+		if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+		cur = cur.Parent
+	end
+	return true
+end
+
+local function guessMode(text)
+	text = text:lower()
+	if text:find("boss rush") then return "Boss Rush" end
+	if text:find("raid") then return "Raid" end
+	if text:find("story") then return "Story" end
+	return "Unknown"
+end
+
+local function scanRewards()
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if not pg then return end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextLabel") and not d:IsDescendantOf(gui) then
+			local txt = clean(d.Text):lower()
+			if #txt > 0 and #txt <= 40 then
+				for _, k in ipairs(TRIGGERS) do
+					if txt:find(k, 1, true) and isShown(d) then
+						local root = d:FindFirstAncestorOfClass("ScreenGui")
+						if not root then return end
+						local lines, seen = {}, {}
+						for _, t in ipairs(root:GetDescendants()) do
+							if t:IsA("TextLabel") and isShown(t) then
+								local s = clean(t.Text)
+								if s ~= "" and not seen[s] then
+									seen[s] = true
+									table.insert(lines, s)
+								end
+							end
+						end
+						local text = table.concat(lines, "\n")
+						if text == lastSig and os.clock() - lastSent < 60 then return end
+						lastSig, lastSent = text, os.clock()
+						sendLog("🏆 Reward: " .. guessMode(text), text:sub(1, 1500))
+						return
+					end
+				end
+			end
+		end
+	end
+end
+
+task.spawn(function()
+	while task.wait(3) do pcall(scanRewards) end
+end)
+
+--// Notifikasi saat script dijalankan
 if cfg.LogOnStart ~= false then
 	task.spawn(function()
 		local ok, msg = sendLog("✅ Script Dijalankan", "Script berhasil dieksekusi.")
