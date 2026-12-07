@@ -9,11 +9,14 @@ local NAME      = cfg.Name or "APL Reward Webhook"
 local REMOTES   = cfg.Remotes or {}
 local DEDUPE_S  = cfg.DedupeSeconds or 5
 local discovery = cfg.Discovery == true
+local afkOn     = cfg.AntiAFK ~= false
+local stopped   = false
 
 local Players     = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local CoreGui     = game:GetService("CoreGui")
 local RS          = game:GetService("ReplicatedStorage")
+local VirtualUser = game:GetService("VirtualUser")
 local player      = Players.LocalPlayer
 
 local httpRequest = (syn and syn.request) or (http and http.request) or http_request or request
@@ -90,6 +93,16 @@ local function friendly(code)
 	return "HTTP " .. tostring(code)
 end
 
+--// Anti-AFK (dikontrol tombol)
+local afkConn = player.Idled:Connect(function()
+	if stopped or not afkOn then return end
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end)
+	addLog("🕒 Anti AFK: sesi dijaga")
+end)
+
 --// Kirim ke Discord
 local function post(embed)
 	if not httpRequest then return false, "Executor tanpa HTTP request" end
@@ -152,6 +165,7 @@ end
 --// Pipeline reward: duplikat → filter → kirim
 local seen = {}
 local function deliver(r, isTest)
+	if stopped then return end
 	if not catOn[r.category] then r.category = "Other" end
 
 	if not isTest then
@@ -258,6 +272,7 @@ end
 --// Handler RemoteEvent
 local lastD = {}
 local function onRemote(remote, ...)
+	if stopped then return end
 	local rname = remote.Name
 
 	if discovery then
@@ -330,12 +345,13 @@ local frame = mk("Frame", gui, {
 mk("UICorner", frame, { CornerRadius = UDim.new(0, 8) })
 
 mk("TextLabel", frame, {
-	Size = UDim2.new(1, -40, 0, 28), Position = UDim2.new(0, 8, 0, 0),
+	Size = UDim2.new(1, -76, 0, 28), Position = UDim2.new(0, 8, 0, 0),
 	BackgroundTransparency = 1, Text = NAME, TextColor3 = WHITE,
 	Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left,
 })
 
-local miniBtn = btn(frame, "–", UDim2.new(1, -34, 0, 3), UDim2.new(0, 28, 0, 22), GRAY)
+local miniBtn  = btn(frame, "–", UDim2.new(1, -66, 0, 3), UDim2.new(0, 28, 0, 22), GRAY)
+local closeBtn = btn(frame, "✕", UDim2.new(1, -34, 0, 3), UDim2.new(0, 28, 0, 22), Color3.fromRGB(150, 60, 60))
 
 local body = mk("Frame", frame, {
 	Size = UDim2.new(1, 0, 1, -28), Position = UDim2.new(0, 0, 0, 28),
@@ -391,15 +407,26 @@ disAll.MouseButton1Click:Connect(function()
 	refreshCats()
 end)
 
-local discBtn = btn(body, "", UDim2.new(0, 10, 0, 218), UDim2.new(1, -20, 0, 24), GRAY)
-local function refreshDisc()
-	discBtn.Text = discovery and "Discovery: ON (log lokal saja)" or "Discovery: OFF"
+-- Baris Discovery (kiri) dan Anti AFK (kanan)
+local discBtn = btn(body, "", UDim2.new(0, 10, 0, 218), UDim2.new(0.5, -15, 0, 24), GRAY)
+local afkBtn  = btn(body, "", UDim2.new(0.5, 5, 0, 218), UDim2.new(0.5, -15, 0, 24), GRAY)
+
+local function refreshToggles()
+	discBtn.Text = discovery and "Discovery: ON" or "Discovery: OFF"
 	discBtn.BackgroundColor3 = discovery and Color3.fromRGB(180, 120, 30) or GRAY
+	afkBtn.Text = afkOn and "Anti AFK: ON" or "Anti AFK: OFF"
+	afkBtn.BackgroundColor3 = afkOn and Color3.fromRGB(40, 140, 80) or GRAY
 end
-refreshDisc()
+refreshToggles()
+
 discBtn.MouseButton1Click:Connect(function()
 	discovery = not discovery
-	refreshDisc()
+	refreshToggles()
+end)
+afkBtn.MouseButton1Click:Connect(function()
+	afkOn = not afkOn
+	refreshToggles()
+	addLog("Anti AFK " .. (afkOn and "ON" or "OFF"))
 end)
 
 mk("TextLabel", body, {
@@ -440,6 +467,13 @@ miniBtn.MouseButton1Click:Connect(function()
 	body.Visible = not minimized
 	frame.Size = minimized and MINI or FULL
 	miniBtn.Text = minimized and "+" or "–"
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	stopped = true
+	if afkConn then afkConn:Disconnect() end
+	if getgenv then getgenv().APL_TestReward = nil end
+	gui:Destroy()
 end)
 
 urlBox.FocusLost:Connect(function()
@@ -484,7 +518,7 @@ end
 --// Hook RemoteEvent (aksi hanya untuk whitelist; Discovery = log lokal)
 local hooked = {}
 local function hook(inst)
-	if hooked[inst] then return end
+	if stopped or hooked[inst] then return end
 	if inst.ClassName == "RemoteEvent" or inst.ClassName == "UnreliableRemoteEvent" then
 		hooked[inst] = true
 		inst.OnClientEvent:Connect(function(...)
